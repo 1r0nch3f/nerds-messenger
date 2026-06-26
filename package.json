@@ -1,0 +1,42 @@
+{
+  "name": "nerds-messenger",
+  "productName": "NERDS Messenger",
+  "version": "1.0.0",
+  "description": "Standalone Facebook Messenger desktop client",
+  "main": "main.js",
+  "author": "NERDS Computer & IT Solutions",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "dist:portable": "electron-builder --win portable"
+  },
+  "dependencies": {
+    "electron-store": "^8.2.0"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.nerdsllc.messenger",
+    "productName": "NERDS Messenger",
+    "win": {
+      "icon": "static/icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "static/**/*"
+    ]
+  }
+}
