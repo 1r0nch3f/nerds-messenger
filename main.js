@@ -3,6 +3,7 @@ const {
   BrowserWindow,
   Tray,
   Menu,
+  MenuItem,
   Notification,
   nativeImage,
   ipcMain,
@@ -134,6 +135,84 @@ function createWindow() {
   mainWindow.webContents.on('did-finish-load', () => {
     // Inject the notification watcher after every page load
     injectNotificationWatcher();
+  });
+
+  // ─── Right-Click Context Menu with Spellcheck ─────────────────
+
+  mainWindow.webContents.on('context-menu', (event, params) => {
+    const menu = new Menu();
+
+    // Spellcheck suggestions
+    if (params.misspelledWord) {
+      if (params.dictionarySuggestions.length > 0) {
+        for (const suggestion of params.dictionarySuggestions) {
+          menu.append(new MenuItem({
+            label: suggestion,
+            click: () => mainWindow.webContents.replaceMisspelling(suggestion),
+          }));
+        }
+      } else {
+        menu.append(new MenuItem({
+          label: 'No suggestions',
+          enabled: false,
+        }));
+      }
+
+      menu.append(new MenuItem({ type: 'separator' }));
+
+      menu.append(new MenuItem({
+        label: 'Add to Dictionary',
+        click: () => mainWindow.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      }));
+
+      menu.append(new MenuItem({ type: 'separator' }));
+    }
+
+    // Standard edit actions
+    if (params.isEditable) {
+      menu.append(new MenuItem({ role: 'undo' }));
+      menu.append(new MenuItem({ role: 'redo' }));
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({ role: 'cut' }));
+      menu.append(new MenuItem({ role: 'copy' }));
+      menu.append(new MenuItem({ role: 'paste' }));
+      menu.append(new MenuItem({ role: 'selectAll' }));
+    } else if (params.selectionText) {
+      menu.append(new MenuItem({ role: 'copy' }));
+    }
+
+    // Link handling
+    if (params.linkURL) {
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({
+        label: 'Open Link in Browser',
+        click: () => shell.openExternal(params.linkURL),
+      }));
+      menu.append(new MenuItem({
+        label: 'Copy Link',
+        click: () => {
+          const { clipboard } = require('electron');
+          clipboard.writeText(params.linkURL);
+        },
+      }));
+    }
+
+    // Image handling
+    if (params.mediaType === 'image') {
+      menu.append(new MenuItem({ type: 'separator' }));
+      menu.append(new MenuItem({
+        label: 'Copy Image',
+        click: () => mainWindow.webContents.copyImageAt(params.x, params.y),
+      }));
+      menu.append(new MenuItem({
+        label: 'Save Image',
+        click: () => mainWindow.webContents.downloadURL(params.srcURL),
+      }));
+    }
+
+    if (menu.items.length > 0) {
+      menu.popup();
+    }
   });
 
   // ─── IPC Handlers ─────────────────────────────────────────────
