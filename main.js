@@ -8,6 +8,7 @@ const {
   nativeImage,
   ipcMain,
   shell,
+  session,
 } = require('electron');
 const path = require('node:path');
 const Store = require('electron-store');
@@ -28,6 +29,12 @@ let mainWindow = null;
 let tray = null;
 let isQuitting = false;
 
+// Per-pane unread counts, summed for the tray badge
+const unread = { personal: 0, page: 0 };
+
+// The two isolated logins. persist: prefix = cookies survive restarts.
+const PARTITIONS = { personal: 'persist:personal', page: 'persist:page' };
+
 // Single instance lock
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -43,6 +50,38 @@ app.on('second-instance', () => {
 });
 
 app.setAppUserModelId('com.nerdsllc.messenger');
+
+// ─── Session Setup (runs once, before windows) ──────────────────
+// Grant Meta the permissions it needs and turn on spellcheck per partition.
+
+function configureSessions() {
+  for (const part of Object.values(PARTITIONS)) {
+    const ses = session.fromPartition(part);
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback([
+        'notifications',
+        'clipboard-read',
+        'clipboard-sanitized-write',
+        'media',
+        'fullscreen',
+      ].includes(permission));
+    });
+    try {
+      ses.setSpellCheckerLanguages(['en-US']);
+    } catch {
+      /* spellchecker not available on this platform build */
+    }
+  }
+}
+
+function paneOf(sender) {
+  try {
+    if (sender.session === session.fromPartition(PARTITIONS.page)) return 'page';
+  } catch {
+    /* fall through */
+  }
+  return 'personal';
+}
 
 // ─── Window Creation ─────────────────────────────────────────────
 
@@ -61,50 +100,23 @@ function createWindow() {
     icon: getIconPath(),
     autoHideMenuBar: true,
     show: false,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#0e0e10',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'shell-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: true,
-      // Use a standard Chrome user agent so Meta doesn't block us
-      // Electron's default UA includes "Electron" which Meta detects and blocks
+      webviewTag: true, // required for the two <webview> panes
     },
   });
 
-  // Spoof user agent to standard Chrome — this is the #1 fix for the login issue.
-  // Meta blocks anything with "Electron" in the UA string.
-  const chromeVersion = process.versions.chrome;
-  const userAgent = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`;
-  mainWindow.webContents.setUserAgent(userAgent);
-
-  // Load Messenger
-  mainWindow.loadURL('https://www.messenger.com/');
+  // The window now hosts a local shell (index.html) that holds both panes.
+  mainWindow.loadFile('index.html');
 
   // Restore maximized state
   if (store.get('isMaximized')) {
     mainWindow.maximize();
   }
-
-  // ─── Navigation Handling ──────────────────────────────────────
-  // This is where Caprine broke. We need to allow ALL facebook/messenger domains
-  // for the login flow, not just messenger.com + checkpoint.
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = isAllowedUrl(url);
-    if (!allowed) {
-      event.preventDefault();
-      shell.openExternal(url);
-    }
-  });
-
-  // Handle new window requests (links that open in new tabs)
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedUrl(url)) {
-      return { action: 'allow' };
-    }
-    shell.openExternal(url);
-    return { action: 'deny' };
-  });
 
   // ─── Window Events ────────────────────────────────────────────
 
@@ -120,8 +132,6 @@ function createWindow() {
       mainWindow.hide();
       return;
     }
-
-    // Save window state before closing
     saveWindowState();
   });
 
@@ -130,103 +140,22 @@ function createWindow() {
   mainWindow.on('maximize', () => store.set('isMaximized', true));
   mainWindow.on('unmaximize', () => store.set('isMaximized', false));
 
-  // ─── Page Ready ───────────────────────────────────────────────
+  // ─── IPC Handlers (fired by the guest preload in either pane) ──
 
-  mainWindow.webContents.on('did-finish-load', () => {
-    // Inject the notification watcher after every page load
-    injectNotificationWatcher();
+  ipcMain.on('unread-count', (event, count) => {
+    unread[paneOf(event.sender)] = Number(count) || 0;
+    updateTrayBadge(unread.personal + unread.page);
   });
 
-  // ─── Right-Click Context Menu with Spellcheck ─────────────────
-
-  mainWindow.webContents.on('context-menu', (event, params) => {
-    const menu = new Menu();
-
-    // Spellcheck suggestions
-    if (params.misspelledWord) {
-      if (params.dictionarySuggestions.length > 0) {
-        for (const suggestion of params.dictionarySuggestions) {
-          menu.append(new MenuItem({
-            label: suggestion,
-            click: () => mainWindow.webContents.replaceMisspelling(suggestion),
-          }));
-        }
-      } else {
-        menu.append(new MenuItem({
-          label: 'No suggestions',
-          enabled: false,
-        }));
-      }
-
-      menu.append(new MenuItem({ type: 'separator' }));
-
-      menu.append(new MenuItem({
-        label: 'Add to Dictionary',
-        click: () => mainWindow.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
-      }));
-
-      menu.append(new MenuItem({ type: 'separator' }));
-    }
-
-    // Standard edit actions
-    if (params.isEditable) {
-      menu.append(new MenuItem({ role: 'undo' }));
-      menu.append(new MenuItem({ role: 'redo' }));
-      menu.append(new MenuItem({ type: 'separator' }));
-      menu.append(new MenuItem({ role: 'cut' }));
-      menu.append(new MenuItem({ role: 'copy' }));
-      menu.append(new MenuItem({ role: 'paste' }));
-      menu.append(new MenuItem({ role: 'selectAll' }));
-    } else if (params.selectionText) {
-      menu.append(new MenuItem({ role: 'copy' }));
-    }
-
-    // Link handling
-    if (params.linkURL) {
-      menu.append(new MenuItem({ type: 'separator' }));
-      menu.append(new MenuItem({
-        label: 'Open Link in Browser',
-        click: () => shell.openExternal(params.linkURL),
-      }));
-      menu.append(new MenuItem({
-        label: 'Copy Link',
-        click: () => {
-          const { clipboard } = require('electron');
-          clipboard.writeText(params.linkURL);
-        },
-      }));
-    }
-
-    // Image handling
-    if (params.mediaType === 'image') {
-      menu.append(new MenuItem({ type: 'separator' }));
-      menu.append(new MenuItem({
-        label: 'Copy Image',
-        click: () => mainWindow.webContents.copyImageAt(params.x, params.y),
-      }));
-      menu.append(new MenuItem({
-        label: 'Save Image',
-        click: () => mainWindow.webContents.downloadURL(params.srcURL),
-      }));
-    }
-
-    if (menu.items.length > 0) {
-      menu.popup();
-    }
-  });
-
-  // ─── IPC Handlers ─────────────────────────────────────────────
-
-  ipcMain.on('unread-count', (_event, count) => {
-    updateTrayBadge(count);
-  });
-
-  ipcMain.on('new-notification', (_event, { title, body }) => {
+  ipcMain.on('new-notification', (event, { title, body }) => {
     if (!store.get('showNotifications')) return;
     if (mainWindow.isFocused()) return;
 
+    const pane = paneOf(event.sender);
+    const prefix = pane === 'page' ? 'NERDS Page \u2014 ' : '';
+
     const notification = new Notification({
-      title: title || 'New Message',
+      title: prefix + (title || 'New Message'),
       body: body || 'You have a new message',
       icon: getIconPath(),
       silent: !store.get('notificationSound'),
@@ -241,8 +170,103 @@ function createWindow() {
   });
 }
 
+// ─── Per-Pane Guest Wiring ──────────────────────────────────────
+// Every <webview> guest gets the same treatment your single window
+// used to get: nav allowlist, external-link handling, spellcheck
+// context menu, and the notification/unread watcher.
+
+app.on('web-contents-created', (_event, contents) => {
+  if (contents.getType() !== 'webview') return;
+
+  contents.on('will-navigate', (event, url) => {
+    if (!isAllowedUrl(url)) {
+      event.preventDefault();
+      shell.openExternal(url);
+    }
+  });
+
+  contents.setWindowOpenHandler(({ url }) => {
+    // Keep Meta auth/switch popups internal; everything else to the browser.
+    if (isAllowedUrl(url)) return { action: 'allow' };
+    shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  contents.on('did-finish-load', () => injectNotificationWatcher(contents));
+
+  contents.on('context-menu', (event, params) => buildContextMenu(contents, params));
+});
+
+// ─── Right-Click Context Menu with Spellcheck ───────────────────
+
+function buildContextMenu(wc, params) {
+  const menu = new Menu();
+
+  if (params.misspelledWord) {
+    if (params.dictionarySuggestions.length > 0) {
+      for (const suggestion of params.dictionarySuggestions) {
+        menu.append(new MenuItem({
+          label: suggestion,
+          click: () => wc.replaceMisspelling(suggestion),
+        }));
+      }
+    } else {
+      menu.append(new MenuItem({ label: 'No suggestions', enabled: false }));
+    }
+
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({
+      label: 'Add to Dictionary',
+      click: () => wc.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+    }));
+    menu.append(new MenuItem({ type: 'separator' }));
+  }
+
+  if (params.isEditable) {
+    menu.append(new MenuItem({ role: 'undo' }));
+    menu.append(new MenuItem({ role: 'redo' }));
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({ role: 'cut' }));
+    menu.append(new MenuItem({ role: 'copy' }));
+    menu.append(new MenuItem({ role: 'paste' }));
+    menu.append(new MenuItem({ role: 'selectAll' }));
+  } else if (params.selectionText) {
+    menu.append(new MenuItem({ role: 'copy' }));
+  }
+
+  if (params.linkURL) {
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({
+      label: 'Open Link in Browser',
+      click: () => shell.openExternal(params.linkURL),
+    }));
+    menu.append(new MenuItem({
+      label: 'Copy Link',
+      click: () => {
+        const { clipboard } = require('electron');
+        clipboard.writeText(params.linkURL);
+      },
+    }));
+  }
+
+  if (params.mediaType === 'image') {
+    menu.append(new MenuItem({ type: 'separator' }));
+    menu.append(new MenuItem({
+      label: 'Copy Image',
+      click: () => wc.copyImageAt(params.x, params.y),
+    }));
+    menu.append(new MenuItem({
+      label: 'Save Image',
+      click: () => wc.downloadURL(params.srcURL),
+    }));
+  }
+
+  if (menu.items.length > 0) menu.popup();
+}
+
 // ─── URL Allowlist ─────────────────────────────────────────────
-// Allow all Facebook/Messenger/Meta domains for auth flow
+// Allow all Facebook/Messenger/Meta domains for auth flow.
+// business.facebook.com matches via the .facebook.com suffix.
 
 function isAllowedUrl(url) {
   try {
@@ -258,8 +282,8 @@ function isAllowedUrl(url) {
       'fb.me',
       'accountkit.com',
       'meta.com',
-      'instagram.com',       // Meta SSO can route through Instagram
-      'microsoftonline.com', // Workplace uses Microsoft SSO
+      'instagram.com',
+      'microsoftonline.com',
     ];
 
     return allowedDomains.some(
@@ -271,69 +295,52 @@ function isAllowedUrl(url) {
 }
 
 // ─── Notification Watcher Injection ────────────────────────────
-// Instead of relying on fragile CSS selectors like Caprine did,
-// we intercept the native Notification API and watch the page title.
+// Same resilient approach as before, now injected into whichever
+// guest just finished loading (personal or page).
 
-function injectNotificationWatcher() {
-  mainWindow.webContents.executeJavaScript(`
+function injectNotificationWatcher(wc) {
+  wc.executeJavaScript(`
     (function() {
-      // Avoid double-injection
       if (window.__nerdsMessengerInjected) return;
       window.__nerdsMessengerInjected = true;
 
       // ── Title watcher (unread count) ──
-      // Messenger updates the document title to "(3) Messenger" when there are unreads.
       let lastCount = 0;
-      const titleObserver = new MutationObserver(() => {
+      function readCount() {
         const match = document.title.match(/^\\((\\d+)\\)/);
-        const count = match ? parseInt(match[1], 10) : 0;
+        return match ? parseInt(match[1], 10) : 0;
+      }
+      function pushCount() {
+        const count = readCount();
         if (count !== lastCount) {
           lastCount = count;
-          window.__nerdsIPC.sendUnreadCount(count);
+          if (window.__nerdsIPC) window.__nerdsIPC.sendUnreadCount(count);
         }
-      });
+      }
 
+      const titleObserver = new MutationObserver(pushCount);
       const titleEl = document.querySelector('title');
       if (titleEl) {
         titleObserver.observe(titleEl, { childList: true, characterData: true, subtree: true });
       }
-
-      // Also poll title in case MutationObserver misses it
-      setInterval(() => {
-        const match = document.title.match(/^\\((\\d+)\\)/);
-        const count = match ? parseInt(match[1], 10) : 0;
-        if (count !== lastCount) {
-          lastCount = count;
-          window.__nerdsIPC.sendUnreadCount(count);
-        }
-      }, 2000);
+      setInterval(pushCount, 2000);
 
       // ── Notification interceptor ──
-      // Override the browser Notification API so we can route notifications
-      // through Electron's native notification system (which supports sounds + tray popups)
       const OriginalNotification = window.Notification;
-      
+
       window.Notification = class NerdsNotification {
         constructor(title, options = {}) {
-          // Send to main process for native notification
-          window.__nerdsIPC.sendNotification({
-            title: typeof title === 'string' ? title : 'New Message',
-            body: typeof options.body === 'string' ? options.body : '',
-          });
-
-          // Still create the original so Messenger's internal tracking works
+          if (window.__nerdsIPC) {
+            window.__nerdsIPC.sendNotification({
+              title: typeof title === 'string' ? title : 'New Message',
+              body: typeof options.body === 'string' ? options.body : '',
+            });
+          }
           try {
             this._original = new OriginalNotification(title, { ...options, silent: true });
-          } catch(e) {
-            // Fallback if native notification is blocked
-          }
+          } catch (e) { /* native path blocked; ignore */ }
         }
-
-        close() {
-          if (this._original) this._original.close();
-        }
-
-        // Mirror static properties Messenger checks for
+        close() { if (this._original) this._original.close(); }
         static get permission() { return 'granted'; }
         static requestPermission(cb) {
           if (cb) cb('granted');
@@ -341,14 +348,11 @@ function injectNotificationWatcher() {
         }
       };
 
-      // Copy over any static properties
-      Object.defineProperty(window.Notification, 'permission', {
-        get: () => 'granted',
-      });
+      Object.defineProperty(window.Notification, 'permission', { get: () => 'granted' });
 
       console.log('[NERDS Messenger] Notification watcher initialized');
     })();
-  `);
+  `).catch(() => { /* page torn down mid-inject; safe to ignore */ });
 }
 
 // ─── System Tray ───────────────────────────────────────────────
@@ -426,11 +430,8 @@ function updateTrayBadge(count) {
     : 'NERDS Messenger';
 
   tray.setToolTip(tooltip);
-
-  // Swap tray icon between normal and unread (red dot) versions
   tray.setImage(getTrayIconPath(count > 0));
 
-  // Flash taskbar on Windows when there are unread messages
   if (process.platform === 'win32' && mainWindow) {
     mainWindow.flashFrame(count > 0);
   }
@@ -449,7 +450,7 @@ function getTrayIconPath(hasUnread) {
 
 function saveWindowState() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMaximized()) return; // Don't save maximized dimensions
+  if (mainWindow.isMaximized()) return;
 
   const bounds = mainWindow.getBounds();
   store.set('windowBounds', { width: bounds.width, height: bounds.height });
@@ -459,6 +460,7 @@ function saveWindowState() {
 // ─── App Lifecycle ─────────────────────────────────────────────
 
 app.whenReady().then(() => {
+  configureSessions();
   createWindow();
   createTray();
 });

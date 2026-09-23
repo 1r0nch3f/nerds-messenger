@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#0e0e10; --rail:#151519; --line:#202028; --txt:#cfd2d6;
+          --red:#e53935; --cyan:#18C0D8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  html, body { height:100%; background:var(--bg); overflow:hidden;
+               font-family:"Segoe UI",Roboto,sans-serif; color:var(--txt); }
+  #app { display:flex; height:100vh; }
+
+  /* left rail */
+  #rail { width:64px; background:var(--rail); border-right:1px solid var(--line);
+          display:flex; flex-direction:column; align-items:center; gap:10px; padding:12px 0; }
+  .tab { width:44px; height:44px; border-radius:12px; border:1px solid #2a2a33;
+         background:#1b1b22; color:var(--txt); font-size:11px; font-weight:600;
+         cursor:pointer; display:flex; align-items:center; justify-content:center; }
+  .tab:hover { border-color:#3a3a45; }
+  .tab.active[data-pane="personal"] { border-color:var(--cyan); box-shadow:0 0 0 1px var(--cyan); color:#fff; }
+  .tab.active[data-pane="page"] { border-color:var(--red); box-shadow:0 0 0 1px var(--red); color:#fff; }
+  .spacer { flex:1; }
+  #split { font-size:18px; }
+  #split.on { border-color:var(--red); color:#fff; }
+
+  /* stage + panes */
+  #stage { position:relative; flex:1; }
+  .pane { position:absolute; inset:0; display:flex; flex-direction:column; }
+  .hdr { height:24px; flex:0 0 24px; font-size:11px; font-weight:700; letter-spacing:.4px;
+         display:flex; align-items:center; padding:0 10px; background:#101014;
+         border-bottom:1px solid var(--line); }
+  .pane[data-pane="personal"] .hdr { color:var(--cyan); }
+  .pane[data-pane="page"] .hdr { color:var(--red); }
+  .host { position:relative; flex:1; }
+  .host webview { position:absolute; inset:0; width:100%; height:100%; }
+
+  /* stacked: both stay loaded; active on top */
+  #stage:not(.split) .pane { z-index:1; }
+  #stage:not(.split) .pane.active { z-index:2; }
+
+  /* split: side by side */
+  #stage.split { display:flex; }
+  #stage.split .pane { position:relative; inset:auto; flex:1; }
+  #stage.split .pane + .pane { border-left:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="rail">
+    <div class="tab active" data-pane="personal">Me</div>
+    <div class="tab" data-pane="page">Page</div>
+    <div class="spacer"></div>
+    <div class="tab" id="split" title="Split view">&#8646;</div>
+  </div>
+  <div id="stage">
+    <div class="pane active" data-pane="personal">
+      <div class="hdr">PERSONAL</div>
+      <div class="host" id="host-personal"></div>
+    </div>
+    <div class="pane" data-pane="page">
+      <div class="hdr">NERDS PAGE</div>
+      <div class="host" id="host-page"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  // ── Swap these if you want different surfaces ────────────────────
+  const PERSONAL_URL = 'https://www.messenger.com/';
+  const PAGE_URL     = 'https://business.facebook.com/latest/inbox/all/';
+  // Prefer running the page as a Messenger profile instead? Set PAGE_URL to
+  // 'https://www.messenger.com/' and switch into the page ONCE in that pane —
+  // it sticks, because this pane has its own isolated login.
+  // ─────────────────────────────────────────────────────────────────
+
+  const shell = window.__nerdsShell || {};
+
+  function makeView(partition, src, hostId) {
+    const wv = document.createElement('webview');
+    wv.setAttribute('partition', partition);          // isolated, persistent login
+    if (shell.guestPreload) wv.setAttribute('preload', shell.guestPreload);
+    if (shell.userAgent)   wv.setAttribute('useragent', shell.userAgent);
+    wv.setAttribute('allowpopups', '');               // Meta auth/switch popups
+    wv.setAttribute('webpreferences', 'spellcheck=yes,contextIsolation=yes,nodeIntegration=no');
+    wv.setAttribute('src', src);
+    document.getElementById(hostId).appendChild(wv);
+    return wv;
+  }
+
+  makeView('persist:personal', PERSONAL_URL, 'host-personal');
+  makeView('persist:page',     PAGE_URL,     'host-page');
+
+  const stage  = document.getElementById('stage');
+  const splitBtn = document.getElementById('split');
+  const tabs   = document.querySelectorAll('.tab[data-pane]');
+  const panes  = document.querySelectorAll('.pane');
+
+  function show(name) {
+    tabs.forEach((t) => t.classList.toggle('active', t.dataset.pane === name));
+    panes.forEach((p) => p.classList.toggle('active', p.dataset.pane === name));
+  }
+
+  tabs.forEach((t) => t.addEventListener('click', () => {
+    stage.classList.remove('split');
+    splitBtn.classList.remove('on');
+    show(t.dataset.pane);
+  }));
+
+  splitBtn.addEventListener('click', () => {
+    splitBtn.classList.toggle('on', stage.classList.toggle('split'));
+  });
+</script>
+</body>
+</html>
