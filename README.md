@@ -1,12 +1,14 @@
 # NERDS Messenger
 
-Standalone Facebook Messenger desktop client with system tray support.
+Standalone Facebook Messenger desktop client with system tray support, with two
+separate logins side by side: your personal Messenger and the NERDS Facebook Page inbox.
 
 ## What This Does
-- Opens Facebook Messenger in a standalone desktop window
+- Two panes, each with its own persistent login: **Me** (messenger.com) and **Page** (Meta Business Suite inbox). Switch with the left rail or split them side by side
 - Minimizes to system tray (click X to hide, right-click tray for menu)
-- Native Windows notifications with sound when you get a message
-- Taskbar badge showing unread message count
+- Native Windows notifications when you get a message (Page messages are labeled "NERDS Page:")
+- Red number badge on the taskbar icon and a red dot on the tray icon for unread messages
+- If the window is closed to the tray when a message arrives, it comes back as a minimized, flashing taskbar button so you actually see it
 - Remembers window position and size
 - Single instance (clicking the exe again brings up the existing window)
 
@@ -53,14 +55,23 @@ Right-click the system tray icon for:
 - **Quit** — actually exit the app
 
 ## How It Works
-- Loads `messenger.com` in an Electron BrowserWindow with a spoofed Chrome user agent
+- `index.html` is a local shell holding two `<webview>` panes, each on its own `persist:` partition (separate cookies/logins)
+- `main.js` attaches `preload.js` to each pane via `will-attach-webview` and sets a clean Chrome user agent app-wide (`app.userAgentFallback`). Don't move this back into a shell preload: preloads are sandboxed and can't `require('node:path')`, which is what silently broke all notifications in v1.2.0
 - Allows navigation to all Facebook/Meta domains so login and 2FA work properly
-- Intercepts the browser Notification API and routes it through Electron's native notifications
-- Watches the page title for unread count changes (Messenger sets it to "(3) Messenger")
+- `inject.js` runs in each page and reports three independent "new message" signals, so one Meta change can't blind the app:
+  1. unread count in the page title, e.g. "(3) Messenger" (Business Suite never shows one)
+  2. web notifications the page tries to show (window and service worker)
+  3. the page's own incoming-message chime (only counted while the window is unfocused)
+- A notification and chime for the same message within 3 seconds count once. Focusing the window clears the counts caught this way; title counts stay until Messenger clears them
+- On startup the packaged app makes sure a Start Menu shortcut with AppUserModelID `com.nerdsllc.messenger` exists, which Windows requires before it will show toasts
 - Uses `electron-store` to persist settings between launches
 
+## Troubleshooting
+- **No toast pops up, but the badge works:** check Windows Do Not Disturb / Focus. It sends toasts straight to the notification center without showing them
+- **Nothing at all on new messages:** launch with `--remote-debugging-port=9333`, open `http://127.0.0.1:9333/json/list`, and check that each webview has `window.__nerdsIPC` and `window.__nerdsMessengerInjected`. If either is missing, the guest preload isn't attaching
+
 ## Config Location
-Settings are stored in:
+Settings and logins are stored in:
 ```
-%APPDATA%/nerds-messenger/config.json
+%APPDATA%/NERDS Messenger/
 ```

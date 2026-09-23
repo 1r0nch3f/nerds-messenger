@@ -73,13 +73,11 @@
   // it sticks, because this pane has its own isolated login.
   // ─────────────────────────────────────────────────────────────────
 
-  const shell = window.__nerdsShell || {};
-
+  // The guest preload and Chrome user agent are applied by main.js
+  // (will-attach-webview + app.userAgentFallback), not set here.
   function makeView(partition, src, hostId) {
     const wv = document.createElement('webview');
     wv.setAttribute('partition', partition);          // isolated, persistent login
-    if (shell.guestPreload) wv.setAttribute('preload', shell.guestPreload);
-    if (shell.userAgent)   wv.setAttribute('useragent', shell.userAgent);
     wv.setAttribute('allowpopups', '');               // Meta auth/switch popups
     wv.setAttribute('webpreferences', 'spellcheck=yes,contextIsolation=yes,nodeIntegration=no');
     wv.setAttribute('src', src);
