@@ -1,7 +1,7 @@
 {
   "name": "nerds-messenger",
   "productName": "NERDS Messenger",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Standalone Facebook Messenger desktop client with dual personal + page login",
   "main": "main.js",
   "author": "NERDS Computer & IT Solutions",
@@ -36,7 +36,7 @@
     "files": [
       "main.js",
       "preload.js",
-      "shell-preload.js",
+      "inject.js",
       "index.html",
       "static/**/*"
     ]
