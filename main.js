@@ -254,7 +254,7 @@ app.on('web-contents-created', (_event, contents) => {
   if (contents.getType() !== 'webview') return;
 
   contents.on('will-navigate', (event, url) => {
-    if (!isAllowedUrl(url)) {
+    if (!isAllowedUrl(url) || isMarketplaceUrl(url)) {
       event.preventDefault();
       shell.openExternal(url);
     }
@@ -262,7 +262,7 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setWindowOpenHandler(({ url }) => {
     // Keep Meta auth/switch popups internal; everything else to the browser.
-    if (isAllowedUrl(url)) return { action: 'allow' };
+    if (isAllowedUrl(url) && !isMarketplaceUrl(url)) return { action: 'allow' };
     shell.openExternal(url);
     return { action: 'deny' };
   });
@@ -366,6 +366,19 @@ function isAllowedUrl(url) {
     return allowedDomains.some(
       (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
     );
+  } catch {
+    return false;
+  }
+}
+
+// Marketplace pages (buyer profiles, listings) need a full facebook.com login,
+// which the messenger.com pane doesn't have, and the pane has no back button.
+// Send them to the default browser instead.
+function isMarketplaceUrl(url) {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return (hostname === 'facebook.com' || hostname.endsWith('.facebook.com')) &&
+      /^\/marketplace(\/|$)/.test(pathname);
   } catch {
     return false;
   }
