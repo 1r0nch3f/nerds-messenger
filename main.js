@@ -484,11 +484,34 @@ function refreshBadge() {
 function alertTaskbar() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (!mainWindow.isVisible()) {
-    // On a hidden window this shows it minimized, without stealing focus
-    mainWindow.minimize();
+    // v1.3.2: mainWindow.minimize() on a hidden window is ShowWindow(SW_MINIMIZE), which ACTIVATES the next
+    // window and pulled Mike out of fullscreen games (controller stopped working). SW_SHOWMINNOACTIVE gives the
+    // same minimized taskbar button while the foreground app keeps focus. If that call is unavailable, stay in
+    // the tray (red tray dot only) rather than ever stealing focus.
+    if (!showMinimizedNoActivate()) return;
   }
   mainWindow.flashFrame(true);
   refreshBadge(); // overlay needs the taskbar button to exist first
+}
+
+const SW_SHOWMINNOACTIVE = 7;
+let showWindowFn; // undefined = not loaded yet, null = unavailable
+function showMinimizedNoActivate() {
+  if (process.platform !== 'win32') return false;
+  if (showWindowFn === undefined) {
+    try {
+      const koffi = require('koffi');
+      showWindowFn = koffi.load('user32.dll').func('bool __stdcall ShowWindow(intptr_t hWnd, int nCmdShow)');
+    } catch (err) {
+      console.error('[NERDS Messenger] ShowWindow unavailable, staying in tray:', err);
+      showWindowFn = null;
+    }
+  }
+  if (!showWindowFn) return false;
+  const buf = mainWindow.getNativeWindowHandle();
+  const hwnd = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0));
+  showWindowFn(hwnd, SW_SHOWMINNOACTIVE);
+  return mainWindow.isVisible();
 }
 
 const badgeCache = new Map();
