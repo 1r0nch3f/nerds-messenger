@@ -9,6 +9,7 @@ const {
   ipcMain,
   shell,
   session,
+  webContents,
 } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -126,6 +127,8 @@ function createWindow() {
       nodeIntegration: false,
       spellcheck: true,
       webviewTag: true, // required for the two <webview> panes
+      // v1.3.3: keep rendering while hidden in the tray, or the panes show a stale frame on restore
+      backgroundThrottling: false,
     },
   });
 
@@ -137,6 +140,7 @@ function createWindow() {
     webPreferences.contextIsolation = true;
     webPreferences.nodeIntegration = false;
     webPreferences.spellcheck = true;
+    webPreferences.backgroundThrottling = false; // v1.3.3, see BrowserWindow above
   });
 
   // The window now hosts a local shell (index.html) that holds both panes.
@@ -152,20 +156,29 @@ function createWindow() {
   mainWindow.on('ready-to-show', () => {
     if (!store.get('startMinimized')) {
       mainWindow.show();
+    } else {
+      sendToTray();
     }
   });
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && store.get('closeToTray')) {
       event.preventDefault();
-      mainWindow.hide();
+      sendToTray();
       return;
     }
     saveWindowState();
   });
 
+  // v1.3.3: a pane that was hidden can come back showing the frame from before it was hidden (Mike got a new-message
+  // alert, opened the app, and the message wasn't there; it was in the page's DOM the whole time). Repaint both
+  // panes whenever the window comes back.
+  ['show', 'restore'].forEach((ev) => mainWindow.on(ev, () => { mainWindow.setSkipTaskbar(false); repaintPanes(); }));
+
   // Looking at the app counts as having seen the new messages
   mainWindow.on('focus', () => {
+    mainWindow.setSkipTaskbar(false);
+    repaintPanes();
     pending.personal = 0;
     pending.page = 0;
     mainWindow.flashFrame(false);
@@ -444,7 +457,7 @@ function createTray() {
   tray.on('click', () => {
     // A minimized window (e.g. surfaced by a new-message alert) opens, not hides
     if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
-      mainWindow.hide();
+      sendToTray();
     } else {
       showMainWindow();
     }
@@ -483,7 +496,11 @@ function refreshBadge() {
 // (a window closed to tray has none), then flash it until you focus the app.
 function alertTaskbar() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (!mainWindow.isVisible()) {
+  if (mainWindow.isMinimized() && mainWindow.isVisible()) {
+    // v1.3.3: closed to tray = minimized with the taskbar button hidden. Bringing the button back doesn't activate
+    // anything, and Electron tracks the window, so opening it is a normal restore and both panes repaint.
+    mainWindow.setSkipTaskbar(false);
+  } else if (!mainWindow.isVisible()) {
     // v1.3.2: mainWindow.minimize() on a hidden window is ShowWindow(SW_MINIMIZE), which ACTIVATES the next
     // window and pulled Mike out of fullscreen games (controller stopped working). SW_SHOWMINNOACTIVE gives the
     // same minimized taskbar button while the foreground app keeps focus. If that call is unavailable, stay in
@@ -559,7 +576,25 @@ function ensureToastShortcut() {
 
 // ─── Helpers ───────────────────────────────────────────────────
 
+function repaintPanes() {
+  for (const wc of webContents.getAllWebContents()) {
+    if (wc.getType() === 'webview' && !wc.isDestroyed()) {
+      wc.invalidate();
+      setTimeout(() => { if (!wc.isDestroyed()) wc.invalidate(); }, 250);
+    }
+  }
+}
+
+// v1.3.3: "close to tray" used to hide() the window. A hidden window brought back by the no-focus alert left both
+// panes stuck on their pre-hide frame (Mike, 2026-11-05: alert flashed, opened it, Jason's message wasn't there).
+// Minimizing is the user's own action (they just clicked X), so it can't pull focus out of a game.
+function sendToTray() {
+  mainWindow.setSkipTaskbar(true);
+  mainWindow.minimize();
+}
+
 function showMainWindow() {
+  mainWindow.setSkipTaskbar(false);
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();

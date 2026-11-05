@@ -79,7 +79,7 @@
     const wv = document.createElement('webview');
     wv.setAttribute('partition', partition);          // isolated, persistent login
     wv.setAttribute('allowpopups', '');               // Meta auth/switch popups
-    wv.setAttribute('webpreferences', 'spellcheck=yes,contextIsolation=yes,nodeIntegration=no');
+    wv.setAttribute('webpreferences', 'spellcheck=yes,contextIsolation=yes,nodeIntegration=no,backgroundThrottling=no');
     wv.setAttribute('src', src);
     document.getElementById(hostId).appendChild(wv);
     return wv;

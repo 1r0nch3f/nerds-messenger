@@ -1,7 +1,7 @@
 {
   "name": "nerds-messenger",
   "productName": "NERDS Messenger",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Standalone Facebook Messenger desktop client with dual personal + page login",
   "main": "main.js",
   "author": "NERDS Computer & IT Solutions",
