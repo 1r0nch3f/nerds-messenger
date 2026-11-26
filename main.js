@@ -185,6 +185,18 @@ function createWindow() {
     refreshBadge();
   });
 
+  // v1.3.4: Windows restart/shutdown/sign-out. Electron does NOT emit before-quit here, so the close handler above
+  // used to see isQuitting=false and preventDefault() the end-session close. Windows showed "Closing 1 app" and then
+  // force-killed it, which crashed with "Breakpoint (0x80000003)" (Mike, 2026-11-26, AMD driver reboot).
+  // query-session-end = Windows asking; flag the quit so nothing blocks it. session-end = it's happening; save and
+  // exit right away instead of running Chromium's normal teardown while the session is ending.
+  mainWindow.on('query-session-end', () => { isQuitting = true; });
+  mainWindow.on('session-end', () => {
+    isQuitting = true;
+    try { saveWindowState(); } catch { /* never block shutdown */ }
+    app.exit(0);
+  });
+
   mainWindow.on('resize', () => saveWindowState());
   mainWindow.on('move', () => saveWindowState());
   mainWindow.on('maximize', () => store.set('isMaximized', true));
