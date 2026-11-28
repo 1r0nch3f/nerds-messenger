@@ -42,19 +42,23 @@ let tray = null;
 let isQuitting = false;
 
 // Per-pane unread counts read from the page title
-const unread = { personal: 0, page: 0 };
+const unread = { personal: 0, page: 0, telegram: 0 };
 // Per-pane messages seen via notification/chime while the window was
 // unfocused. Covers panes whose title never shows a count (Business Suite).
 // Cleared when the window gets focus.
-const pending = { personal: 0, page: 0 };
-const lastSignalAt = { personal: 0, page: 0 };
-const lastToastAt = { personal: 0, page: 0 };
-const lastChimeAt = { personal: 0, page: 0 };
+const pending = { personal: 0, page: 0, telegram: 0 };
+const lastSignalAt = { personal: 0, page: 0, telegram: 0 };
+const lastToastAt = { personal: 0, page: 0, telegram: 0 };
+const lastChimeAt = { personal: 0, page: 0, telegram: 0 };
 // A notification and a chime for the same message land within this window
 const SIGNAL_DEDUPE_MS = 3000;
 
-// The two isolated logins. persist: prefix = cookies survive restarts.
-const PARTITIONS = { personal: 'persist:personal', page: 'persist:page' };
+// The isolated logins. persist: prefix = cookies survive restarts.
+// v1.4.0: Telegram (web.telegram.org, NERDS-number account) is the third pane.
+const PARTITIONS = { personal: 'persist:personal', page: 'persist:page', telegram: 'persist:telegram' };
+
+// v1.4.0 RAM cut: the GPU process held ~250 MB private for chat pages that don't need GPU drawing.
+app.disableHardwareAcceleration();
 
 // Single instance lock
 if (!app.requestSingleInstanceLock()) {
@@ -98,6 +102,7 @@ function configureSessions() {
 function paneOf(sender) {
   try {
     if (sender.session === session.fromPartition(PARTITIONS.page)) return 'page';
+    if (sender.session === session.fromPartition(PARTITIONS.telegram)) return 'telegram';
   } catch {
     /* fall through */
   }
@@ -181,6 +186,7 @@ function createWindow() {
     repaintPanes();
     pending.personal = 0;
     pending.page = 0;
+    pending.telegram = 0;
     mainWindow.flashFrame(false);
     refreshBadge();
   });
@@ -256,7 +262,7 @@ function showToast(pane, title, body) {
   if (Date.now() - lastToastAt[pane] < SIGNAL_DEDUPE_MS) return;
   lastToastAt[pane] = Date.now();
 
-  const prefix = pane === 'page' ? 'NERDS Page: ' : '';
+  const prefix = pane === 'page' ? 'NERDS Page: ' : pane === 'telegram' ? 'NERDS Telegram: ' : '';
   const notification = new Notification({
     title: prefix + (title || 'New Message'),
     body: body || 'You have a new message',
@@ -386,6 +392,7 @@ function isAllowedUrl(url) {
       'meta.com',
       'instagram.com',
       'microsoftonline.com',
+      'telegram.org', // v1.4.0: web.telegram.org pane (t.me links still open in the browser)
     ];
 
     return allowedDomains.some(
@@ -481,7 +488,8 @@ function createTray() {
 // Unread per pane is whichever is higher: the title count or the messages
 // caught by notification/chime since the window last had focus.
 function totalUnread() {
-  return Math.max(unread.personal, pending.personal) + Math.max(unread.page, pending.page);
+  return Math.max(unread.personal, pending.personal) + Math.max(unread.page, pending.page) +
+    Math.max(unread.telegram, pending.telegram);
 }
 
 // Syncs the tray icon/tooltip and the taskbar number badge to totalUnread()

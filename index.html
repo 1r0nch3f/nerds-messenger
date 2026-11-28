@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <style>
   :root { --bg:#0e0e10; --rail:#151519; --line:#202028; --txt:#cfd2d6;
-          --red:#e53935; --cyan:#18C0D8; }
+          --red:#e53935; --cyan:#18C0D8; --tg:#2AABEE; }
   * { box-sizing:border-box; margin:0; padding:0; }
   html, body { height:100%; background:var(--bg); overflow:hidden;
                font-family:"Segoe UI",Roboto,sans-serif; color:var(--txt); }
@@ -19,6 +19,7 @@
   .tab:hover { border-color:#3a3a45; }
   .tab.active[data-pane="personal"] { border-color:var(--cyan); box-shadow:0 0 0 1px var(--cyan); color:#fff; }
   .tab.active[data-pane="page"] { border-color:var(--red); box-shadow:0 0 0 1px var(--red); color:#fff; }
+  .tab.active[data-pane="telegram"] { border-color:var(--tg); box-shadow:0 0 0 1px var(--tg); color:#fff; }
   .spacer { flex:1; }
   #split { font-size:18px; }
   #split.on { border-color:var(--red); color:#fff; }
@@ -31,6 +32,7 @@
          border-bottom:1px solid var(--line); }
   .pane[data-pane="personal"] .hdr { color:var(--cyan); }
   .pane[data-pane="page"] .hdr { color:var(--red); }
+  .pane[data-pane="telegram"] .hdr { color:var(--tg); }
   .host { position:relative; flex:1; }
   .host webview { position:absolute; inset:0; width:100%; height:100%; }
 
@@ -49,6 +51,7 @@
   <div id="rail">
     <div class="tab active" data-pane="personal">Me</div>
     <div class="tab" data-pane="page">Page</div>
+    <div class="tab" data-pane="telegram">TG</div>
     <div class="spacer"></div>
     <div class="tab" id="split" title="Split view">&#8646;</div>
   </div>
@@ -61,6 +64,10 @@
       <div class="hdr">NERDS PAGE</div>
       <div class="host" id="host-page"></div>
     </div>
+    <div class="pane" data-pane="telegram">
+      <div class="hdr">NERDS TELEGRAM</div>
+      <div class="host" id="host-telegram"></div>
+    </div>
   </div>
 </div>
 
@@ -68,6 +75,7 @@
   // ── Swap these if you want different surfaces ────────────────────
   const PERSONAL_URL = 'https://www.messenger.com/';
   const PAGE_URL     = 'https://business.facebook.com/latest/inbox/all/';
+  const TELEGRAM_URL = 'https://web.telegram.org/a/';   // v1.4.0, sign in once by QR (NERDS number)
   // Prefer running the page as a Messenger profile instead? Set PAGE_URL to
   // 'https://www.messenger.com/' and switch into the page ONCE in that pane —
   // it sticks, because this pane has its own isolated login.
@@ -87,6 +95,7 @@
 
   makeView('persist:personal', PERSONAL_URL, 'host-personal');
   makeView('persist:page',     PAGE_URL,     'host-page');
+  makeView('persist:telegram', TELEGRAM_URL, 'host-telegram');
 
   const stage  = document.getElementById('stage');
   const splitBtn = document.getElementById('split');
